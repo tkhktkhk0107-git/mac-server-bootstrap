@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# run-litellm-free.sh.template
+# 무료 LLM 라우터 실행 래퍼.
+#
+# launchd 는 .env 파일을 읽지 않으므로, 이 래퍼가 키 파일을 환경변수로 올린 뒤
+# litellm 을 exec 한다. 이렇게 하면 비밀 키가 plist 에 평문으로 남지 않는다.
+#
+# 렌더링 후 위치: __HOME__/ai/litellm/run.sh  (chmod 700)
+
+set -euo pipefail
+
+ROUTER_DIR="${ROUTER_DIR:-__ROUTER_DIR__}"
+ENV_FILE="${ENV_FILE:-$ROUTER_DIR/env.free-llm}"
+CONFIG_FILE="${CONFIG_FILE:-$ROUTER_DIR/config.yaml}"
+PORT="${LLM_FREE_PORT:-__PORT__}"
+HOST="${LLM_FREE_HOST:-127.0.0.1}"
+LITELLM_BIN="${LITELLM_BIN:-__LITELLM_BIN__}"
+
+if [[ ! -f "$ENV_FILE" ]]; then
+  echo "키 파일이 없습니다: $ENV_FILE" >&2
+  exit 1
+fi
+if [[ ! -f "$CONFIG_FILE" ]]; then
+  echo "설정 파일이 없습니다: $CONFIG_FILE" >&2
+  exit 1
+fi
+
+# shellcheck disable=SC1090
+set -a; . "$ENV_FILE"; set +a
+
+exec "$LITELLM_BIN" --config "$CONFIG_FILE" --host "$HOST" --port "$PORT"

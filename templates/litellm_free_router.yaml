@@ -1,0 +1,109 @@
+# llm-free — 무료 tier LLM 제공자를 하나의 별칭으로 묶는 LiteLLM 프록시 설정 예시
+#
+#   앱 → http://127.0.0.1:4000/v1 , model="llm-free"
+#        → LiteLLM Router 가 아래 배포(deployment) 중 하나를 골라 보낸다
+#        → 실패하면 다음 후보로 재시도, 연속 실패한 제공자는 cooldown 동안 제외
+#
+# 주의
+#   · 모델 id 와 무료 한도는 제공자 쪽에서 자주 바뀐다. 아래 값은 "예시"이며,
+#     쓰기 전에 각 제공자 콘솔에서 현재 모델명·한도를 확인한다.
+#   · 무료 tier 는 대개 분당(RPM)/일당(RPD) 요청 수가 있고, 입력이 학습·로깅에
+#     쓰일 수 있다. 비밀·개인정보·고객 데이터를 넣지 않는다.
+#   · 키는 이 파일에 쓰지 않는다. os.environ/NAME 은 프로세스 환경변수를 읽는다.
+
+model_list:
+  # ---- 대화·요약·분류용: 품질 좋은 무료 tier 들을 순회 --------------------
+  - model_name: llm-free
+    litellm_params:
+      model: gemini/gemini-2.5-flash
+      api_key: os.environ/GEMINI_API_KEY
+      rpm: 10
+    model_info:
+      provider: google
+      tier: free
+
+  - model_name: llm-free
+    litellm_params:
+      model: groq/llama-3.3-70b-versatile
+      api_key: os.environ/GROQ_API_KEY
+      rpm: 25
+    model_info:
+      provider: groq
+      tier: free
+
+  - model_name: llm-free
+    litellm_params:
+      model: cerebras/llama-3.3-70b
+      api_key: os.environ/CEREBRAS_API_KEY
+      rpm: 25
+    model_info:
+      provider: cerebras
+      tier: free
+
+  - model_name: llm-free
+    litellm_params:
+      model: openrouter/deepseek/deepseek-chat-v3-0324:free
+      api_key: os.environ/OPENROUTER_API_KEY
+      rpm: 15
+    model_info:
+      provider: openrouter
+      tier: free
+
+  - model_name: llm-free
+    litellm_params:
+      model: mistral/mistral-small-latest
+      api_key: os.environ/MISTRAL_API_KEY
+      rpm: 10
+    model_info:
+      provider: mistral
+      tier: free
+
+  # ---- 도구 호출(에이전트)용: function calling 이 안정적인 곳만 ------------
+  # 에이전트 루프는 도구 호출 형식이 조금만 어긋나도 멈춘다. 후보를 좁게 둔다.
+  - model_name: llm-free-tools
+    litellm_params:
+      model: gemini/gemini-2.5-flash
+      api_key: os.environ/GEMINI_API_KEY
+      rpm: 10
+    model_info:
+      provider: google
+      tier: free
+
+  - model_name: llm-free-tools
+    litellm_params:
+      model: groq/llama-3.3-70b-versatile
+      api_key: os.environ/GROQ_API_KEY
+      rpm: 25
+    model_info:
+      provider: groq
+      tier: free
+
+router_settings:
+  # simple-shuffle: 요청마다 무작위 가중 선택(무료 tier 분산에 가장 단순·견고)
+  # least-busy   : 동시 요청이 많을 때 고른 분산
+  # usage-based-routing: 한도 소진을 반영하고 싶을 때(제공자별 사용량 추적 필요)
+  routing_strategy: simple-shuffle
+
+  num_retries: 2        # 같은 요청을 다른 배포로 재시도하는 횟수
+  timeout: 120          # 초. 무료 tier 는 큐에 걸려 느릴 때가 있다
+  allowed_fails: 2      # 이 횟수만큼 연속 실패하면 해당 배포를 잠시 제외
+  cooldown_time: 60     # 제외 기간(초). 429 가 잦으면 120~300 으로 늘린다
+  retry_after: 3        # 재시도 전 최소 대기(초)
+
+  # 특정 별칭이 전부 죽었을 때 다른 별칭으로 넘기기
+  fallbacks:
+    - llm-free-tools: ["llm-free"]
+
+litellm_settings:
+  drop_params: true     # 제공자가 모르는 파라미터는 조용히 버린다(무료 tier 호환성)
+  set_verbose: false
+  request_timeout: 120
+
+general_settings:
+  # 프록시 자체에 인증을 걸려면 키 파일에 LITELLM_MASTER_KEY 를 넣고 아래 주석을 해제한다.
+  # (127.0.0.1 에만 바인딩하므로 로컬 단독 사용이면 없어도 된다.)
+  # master_key: os.environ/LITELLM_MASTER_KEY
+
+  # 시작 시 각 제공자에 가벼운 헬스체크를 보내 죽은 곳을 미리 표시
+  background_health_checks: true
+  health_check_interval: 300

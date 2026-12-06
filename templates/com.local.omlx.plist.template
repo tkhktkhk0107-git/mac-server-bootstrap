@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.local.omlx.plist.template
+  oMLX 를 로그인 없이(부팅 후) 상시 기동하는 launchd 정의.
+
+  Homebrew 로 설치했다면 대개 `brew services start omlx` 로 충분하다.
+  이 템플릿은 모델 디렉터리·메모리 상한을 직접 고정하고 싶을 때 쓴다.
+
+  설치:
+    scripts/03_ai_local.sh  (with-launchd 옵션)
+  또는 수동:
+    sed 치환 후 ~/Library/LaunchAgents/com.local.omlx.plist 로 복사
+    launchctl bootout   gui/$(id -u)/com.local.omlx 2>/dev/null
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.omlx.plist
+    launchctl kickstart -k gui/$(id -u)/com.local.omlx
+
+  확인:
+    launchctl print gui/$(id -u)/com.local.omlx | head -30
+    tail -f __LOG_DIR__/omlx.out.log
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.local.omlx</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>__OMLX_BIN__</string>
+    <string>serve</string>
+    <string>--model-dir</string>
+    <string>__MODEL_DIR__</string>
+    <string>--memory-guard-gb</string>
+    <string>__MEMORY_GUARD_GB__</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:__HOME__/.local/bin:__HOME__/.omlx/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key>
+    <string>__HOME__</string>
+  </dict>
+
+  <key>WorkingDirectory</key>
+  <string>__HOME__</string>
+
+  <!-- 부팅/로그인 시 바로 시작 -->
+  <key>RunAtLoad</key>
+  <true/>
+
+  <!-- 죽으면 다시 띄운다. 정상 종료(exit 0)였을 때도 재시작하려면 true 로 바꾼다. -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+
+  <!-- 크래시 반복 시 재시작 간격(초) -->
+  <key>ThrottleInterval</key>
+  <integer>15</integer>
+
+  <key>ProcessType</key>
+  <string>Interactive</string>
+
+  <key>StandardOutPath</key>
+  <string>__LOG_DIR__/omlx.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__LOG_DIR__/omlx.err.log</string>
+
+  <!-- 메모리 압박 시 우선순위를 낮춰 시스템 전체가 멈추지 않게 한다 -->
+  <key>LowPriorityIO</key>
+  <true/>
+</dict>
+</plist>

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.local.litellm-free.plist.template
+  무료 LLM 라우터(llm-free)를 로그인 시 자동 기동한다.
+
+  ProgramArguments 는 litellm 을 직접 부르지 않고 run.sh 를 부른다.
+  이유: litellm 설정의 os.environ/... 은 프로세스 환경변수를 읽는데,
+  launchd 는 .env 파일을 읽지 않는다. run.sh 가 키 파일을 source 한 뒤 exec 한다.
+  → 비밀 키를 plist(평문)에 넣지 않아도 된다.
+
+  설치: scripts/03_ai_free_router.sh  (with-launchd 옵션)
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.local.litellm-free</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>__RUN_SH__</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:__HOME__/.local/bin:/usr/bin:/bin</string>
+    <key>HOME</key>
+    <string>__HOME__</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+
+  <key>StandardOutPath</key>
+  <string>__LOG_DIR__/litellm-free.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__LOG_DIR__/litellm-free.err.log</string>
+</dict>
+</plist>

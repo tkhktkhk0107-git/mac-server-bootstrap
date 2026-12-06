@@ -1,0 +1,56 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  "//": "복사 위치: ~/.config/opencode/opencode.json (전역) 또는 <프로젝트>/opencode.json (프로젝트 단위). 모델 id 는 반드시 'curl -s http://127.0.0.1:8000/v1/models' 로 확인한 실제 id 를 쓴다.",
+
+  "provider": {
+    "omlx": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "oMLX local",
+      "options": {
+        "baseURL": "http://127.0.0.1:8000/v1"
+      },
+      "models": {
+        "REPLACE_WITH_MODEL_ID": {
+          "name": "local model (REPLACE_WITH_MODEL_ID)",
+          "limit": {
+            "context": 32768,
+            "output": 8192
+          }
+        }
+      }
+    },
+
+    "llm-free": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "free tier router (litellm :4000)",
+      "options": {
+        "baseURL": "http://127.0.0.1:4000/v1",
+        "apiKey": "sk-local-placeholder"
+      },
+      "models": {
+        "llm-free": {
+          "name": "llm-free (shuffle across free tiers)",
+          "limit": {
+            "context": 131072,
+            "output": 8192
+          }
+        },
+        "llm-free-tools": {
+          "name": "llm-free-tools (function calling)",
+          "limit": {
+            "context": 131072,
+            "output": 8192
+          }
+        }
+      }
+    }
+  },
+
+  "model": "omlx/REPLACE_WITH_MODEL_ID",
+
+  "//small_model": "제목 생성·요약 같은 잔일은 무료 라우터로 보내 로컬 GPU 를 아낀다",
+  "small_model": "llm-free/llm-free",
+
+  "autoupdate": false
+}

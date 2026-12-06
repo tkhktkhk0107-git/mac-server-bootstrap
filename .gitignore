@@ -1,0 +1,38 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# 비밀·키 — 절대 커밋하지 않는다
+.env
+.env.*
+!.env.example
+env.free-llm
+*.pem
+*.key
+*.p12
+*.mobileprovision
+
+# 로컬 산출물
+*.log
+logs/
+tmp/
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+
+# 모델·캐시(수십 GB)
+Models/
+models/
+.cache/
+huggingface/
+
+# 에디터
+.vscode/
+.idea/
+*.swp
+
+# macOS 로컬 설정 사본
+*.local
