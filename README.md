@@ -35,6 +35,7 @@ bash scripts/01_base.sh --dry-run
 
 ```bash
 bash scripts/03_ai_free_router.sh --with-launchd   # 무료 tier LLM 순회 라우터(:4000)
+bash scripts/04_health_monitor.sh --login-item    # 메뉴바 헬스 모니터(CPU·GPU·온도·LLM 상태)
 bash scripts/03_ai_coding_clis.sh --plugins --project ~/Projects/my-app   # 플러그인 + AGENTS.md
 ```
 
@@ -65,6 +66,7 @@ bash scripts/03_ai_coding_clis.sh --plugins --project ~/Projects/my-app   # 플�
 | `scripts/03_ai_local.sh` | 메모리 티어 판정 → oMLX·OpenCode·Hermes 설치, launchd(선택) | 불필요 | ✅ |
 | `scripts/03_ai_coding_clis.sh` | Claude Code + Codex CLI 병행 설치, 로그인 안내, 플러그인 4종(선택), AGENTS.md 배치 | 불필요 | ✅ |
 | `scripts/03_ai_free_router.sh` | litellm 프록시로 무료 tier 순회(`llm-free`), **선택 단계** | 불필요 | ✅ |
+| `scripts/04_health_monitor.sh` | 메뉴바 헬스 모니터 `Health.app` 빌드·설치·로그인 항목, **선택 단계** ([설명](apps/health-monitor/README.md)) | 불필요 | ✅ |
 | `scripts/verify.sh` | 읽기 전용 진단 리포트 | 일부 항목 | ✅ |
 
 공통 규칙
@@ -230,7 +232,10 @@ mac-server-bootstrap/
 │   ├── 03_ai_local.sh
 │   ├── 03_ai_coding_clis.sh
 │   ├── 03_ai_free_router.sh
+│   ├── 04_health_monitor.sh
 │   └── verify.sh
+├── apps/
+│   └── health-monitor/          메뉴바 헬스 모니터(SwiftUI 단일 파일)
 ├── docs/
 │   ├── MIGRATION_CHECKLIST.md   16GB → 48GB
 │   ├── CLOUD_SYNC.md            동기화 앱 vs rclone/API
