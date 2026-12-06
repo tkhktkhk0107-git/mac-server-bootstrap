@@ -36,3 +36,6 @@ huggingface/
 
 # macOS 로컬 설정 사본
 *.local
+
+# 앱 빌드 산출물
+apps/*/build/
