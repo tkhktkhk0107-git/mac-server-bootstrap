@@ -91,7 +91,9 @@ done
 
 ## 2. 새 48GB 기기 — 복원 순서
 
-순서를 바꾸면 나중에 다시 해야 한다. 특히 **Homebrew → 도구 → 설정 → 모델** 순서를 지킨다.
+순서를 바꾸면 나중에 다시 해야 한다. 특히 **Homebrew → 도구 → 설정 → 데이터 → 검증 → 서비스 기동** 순서를 지킨다.
+
+전제: **클린 설치 + 데이터만 선택 이관**. 마이그레이션 어시스턴트로 통째 복제하지 않는다(이유와 절차는 [§3](#3-트러블-최소화-절차-클린-설치--데이터-선배치)).
 
 ### 2-1. OS·기본 도구
 
@@ -174,7 +176,182 @@ bash scripts/verify.sh
 
 ---
 
-## 3. Tailscale 노드 전환
+## 3. 트러블 최소화 절차 (클린 설치 + 데이터 선배치)
+
+이관에서 실제로 시간을 잡아먹는 것은 "복사"가 아니라 **순서**다.
+서비스가 먼저 뜨고 데이터가 나중에 오면, 빈 DB가 새로 만들어지고 그 위에 스키마가 잡혀 원본과 갈라진다.
+아래 7개 규칙을 순서대로 지키면 대부분의 사고를 피한다.
+
+### 3-1. 클린 설치 원칙 — 통째 복제하지 않는다
+
+마이그레이션 어시스턴트의 "전체 복사"는 오래된 launchd 정의, 구형 바이너리, 아키텍처가 다른 패키지,
+꼬인 권한을 **함께** 옮긴다. 그러면 새 기기에서 같은 문제를 다시 디버깅하게 된다.
+
+| 옮긴다 (선택 이관) | 옮기지 않는다 (새로 설치) |
+|---------------------|----------------------------|
+| 데이터(SQLite·벡터 인덱스·모델 캐시) | `/Applications` 전체, Homebrew 트리 |
+| 설정 파일(`.env`, YAML, plist 원본) | `~/.venv`, `node_modules`, `__pycache__` |
+| 키·인증(`~/.ssh`, CLI 인증) | 시스템 라이브러리, 커널 확장 |
+| 문서·노트·프로젝트 소스 | 캐시(`~/Library/Caches`), 로그 |
+| 셸 설정(`.zshrc`) | 오래된 바이너리(`/usr/local/bin` 에 손으로 넣은 것) |
+
+새 기기: macOS 최신 → `scripts/01_base.sh` → `brew bundle install` → 설정 → **데이터** → `verify.sh` → 서비스 기동.
+
+### 3-2. 데이터 선배치 → 서비스 나중 기동
+
+**launchd 서비스(oMLX, Redis, 에이전트 봇, Wiki 배치)를 켜기 전에** DB·모델 캐시·설정 경로가
+제자리에 있어야 한다. 이 순서를 지키는 것이 이 문서 전체에서 가장 중요하다.
+
+```
+① 데이터 복사(서비스 꺼진 상태)
+② 유저명·경로 정리 (§3-6)
+③ 무결성 검사 (sqlite3 / redis-cli)
+④ launchctl bootstrap  (또는 brew services start)
+⑤ 로그·응답 검증 → ⑥ 원본 기기 롤백 창 유지
+```
+
+| 서비스 | 먼저 있어야 하는 것 | 먼저 뜨면 생기는 일 |
+|--------|----------------------|----------------------|
+| oMLX (`:8000`) | 모델 디렉터리(`--model-dir`), `settings.json` | 빈 모델 목록으로 뜨고, 관리 화면에서 받은 모델이 다른 경로에 쌓인다 |
+| Redis | `dump.rdb`, `appendonlydir/`, `redis.conf` | 빈 DB로 시작 → 캐시·큐가 비어 워커가 아무 일도 안 한다 |
+| 에이전트 봇(텔레그램·슬랙) | `.env`, 토큰, DB, 작업 디렉터리 | 첫 실행에서 빈 스키마를 만들고, 이후 원본 DB를 복사하면 스키마가 충돌한다 |
+| Wiki 배치 | 마크다운 저장소(clone), git 원격·키 | 빈 디렉터리에 새 문서를 쓰기 시작해 원본과 갈라진다 |
+
+원칙: **한 번에 하나씩 켜고, 켠 직후 로그를 본다.** 넷을 동시에 켜면 어느 것이 문제인지 알 수 없다.
+
+### 3-3. SQLite 안전 이관 (라이브 DB는 그대로 rsync 하지 않는다)
+
+`*.db` 만 복사하면 최신 트랜잭션이 `-wal` 에 남아 있어 **데이터가 몇 분~몇 시간 뒤처진다.**
+`-wal`/`-shm` 까지 그대로 복사하면 저널 상태가 어긋나 손상될 수 있다.
+
+```bash
+# (1) 구형 맥 — 쓰는 프로세스를 먼저 멈춘다(서비스 정지).
+#     정지가 불가능하면 .backup 이 트랜잭션 일관성을 맞춰 준다.
+sqlite3 /path/to/app.db "PRAGMA wal_checkpoint(TRUNCATE);"
+sqlite3 /path/to/app.db ".backup '/tmp/app.db.safe'"
+
+# (2) 전송(-wal/-shm 은 보내지 않는다. checkpoint 로 이미 합쳐졌다)
+rsync -avhP --partial /tmp/app.db.safe new-mac:/path/to/app.db
+
+# (3) 새 맥 — 무결성 확인
+sqlite3 /path/to/app.db "PRAGMA integrity_check;"     # 기대 출력: ok
+sqlite3 /path/to/app.db "PRAGMA journal_mode;"        # 원본과 같은지 확인(wal 권장)
+
+# (4) 행 수 대조(테이블별)
+sqlite3 /path/to/app.db "SELECT name FROM sqlite_master WHERE type='table';" \
+  | while read -r t; do printf '%-30s %s\n' "$t" "$(sqlite3 /path/to/app.db "SELECT count(*) FROM \"$t\";")"; done
+```
+
+- `.backup` 은 **라이브 상태에서도** 일관된 사본을 만든다(백업 API). 다만 이관 시점에는 쓰기를 멈추는 편이 안전하다.
+- `-wal` 이 계속 커지면 `wal_checkpoint(TRUNCATE)` 전에 장시간 리더가 있는지 확인한다.
+- 벡터 DB(예: sqlite-vec, LanceDB)도 같은 원칙: **서비스 정지 → 스냅샷 → 전송 → 인덱스 재확인**.
+
+### 3-4. Redis 안전 이관
+
+```bash
+# (1) 구형 맥 — 현재 상태 확인 후 저장
+redis-cli CONFIG GET dir          # 실제 데이터 디렉터리(추측하지 말 것)
+redis-cli CONFIG GET appendonly   # no 면 dump.rdb 만, yes 면 appendonlydir 도 필요
+redis-cli SAVE                    # "OK" 확인 (BGSAVE 는 비동기)
+redis-cli DBSIZE                  # 원본 키 수 기록
+brew services stop redis
+
+# (2) 전송 — 데이터 디렉터리 전체를 그대로
+#     새 맥 기본 위치: /opt/homebrew/var/db/redis/
+rsync -avhP --partial /opt/homebrew/var/db/redis/ new-mac:/opt/homebrew/var/db/redis/
+#     redis.conf 를 따로 관리한다면 그것도 함께(경로는 CONFIG GET dir 과 일치시킨다)
+
+# (3) 새 맥 — 복사가 끝난 뒤에만 기동
+brew services start redis
+redis-cli DBSIZE                  # 원본과 같은 수인지 대조
+redis-cli INFO keyspace
+```
+
+- 순서를 뒤집어(먼저 시작) 빈 DB로 뜨면, 나중에 파일을 덮어써도 프로세스가 이미 메모리에 빈 상태를 들고 있다. **반드시 정지 상태에서 복사**.
+- `appendonly yes` 인데 `appendonlydir/` 를 빠뜨리면 최근 쓰기가 사라진다.
+- Redis 를 "캐시"로만 쓰고 데이터가 없어도 된다면 이 단계는 건너뛰고 새로 시작해도 된다 — 그 판단을 먼저 한다.
+
+### 3-5. rsync 안전 규칙
+
+```bash
+rsync -avhP --partial \
+  --exclude='.venv/' --exclude='node_modules/' --exclude='__pycache__/' \
+  --exclude='*.db-wal' --exclude='*.db-shm' \
+  --exclude='.DS_Store' --exclude='.git/' \
+  ~/Projects/app/ new-mac:~/Projects/app/
+```
+
+| 규칙 | 이유 |
+|------|------|
+| `-avhP` (= `--partial --progress`) | 큰 파일이 끊겨도 이어받는다. 모델 캐시·DB 사본에 필수 |
+| **첫 이관에 `--delete` 금지** | 경로를 잘못 잡으면 원본에서 지운다. 2차 검증 후에만, 그것도 `--dry-run` 먼저 |
+| `--exclude='*.db-wal' --exclude='*.db-shm'` | DB 는 §3-3 방식으로 따로 옮긴다 |
+| `--exclude='.venv/' 'node_modules/' '__pycache__/'` | 새 기기에서 다시 만드는 것이 빠르고 안전하다 |
+| `--exclude='.git/'` | 저장소는 clone 이 정답. 통째 복사는 훅·권한·LFS 를 깨뜨린다 |
+| 검증은 `rsync -avhn --checksum` | 해시 기준 비교. 크기·시간만 맞는 경우를 걸러낸다 |
+
+- `-a` 는 소유자·권한을 유지하므로, 다른 사용자로 받은 파일은 `sudo chown -R $(whoami) <대상>` 로 정리한다.
+- 네트워크 너머 전송은 `new-mac:` 형태로 SSH 경유. 같은 LAN 이면 유선이 압도적으로 빠르다.
+- 전송 후: `du -sh <대상>` 와 파일 수(`find <대상> -type f | wc -l`)를 원본과 비교한다.
+
+### 3-6. 유저명·경로 불일치 & Private 에이전트 레포 연동
+
+구형 맥과 신형 맥의 사용자 이름이 다르면 `/Users/<USER>` 경로가 박힌 모든 것이 조용히 실패한다.
+
+```bash
+# 하드코딩된 옛 경로 찾기
+OLD=/Users/<OLD_USER>
+grep -rIl "$OLD" ~/Library/LaunchAgents ~/.config ~/Projects/*/.env ~/Projects/*/config 2>/dev/null
+# .env 안의 절대경로
+grep -rn "^[A-Z_]*=/Users/" ~/Projects/*/.env 2>/dev/null
+```
+
+- `~/Library/LaunchAgents/*.plist` 는 `plutil -p` 로 열어 `ProgramArguments`·`WorkingDirectory`·로그 경로를 전부 확인하고, 옛 경로가 있으면 **다시 렌더링**한다(`sed` 로 고치는 것보다 템플릿 재적용이 안전).
+- `.env`·YAML 의 절대경로는 `$HOME` 기준으로 바꿔 두면 다음 이관이 쉬워진다.
+- `launchctl print gui/$(id -u)/<label>` 의 `last exit code` 가 78 이면 거의 항상 경로·파일 없음이다.
+
+**에이전트에게 이관을 시키는 워크플로우**
+
+새 맥에서 두 저장소를 **나란히** 클론한다.
+
+```
+~/Projects/mac-server-bootstrap/     # 이관 절차·부트스트랩 스크립트(공개)
+~/Projects/<AGENT_REPO>/             # 기존 에이전트·자동화 레포(비공개 — 이름은 로컬에서만)
+```
+
+에이전트 레포의 `AGENTS.md` 에 한 줄을 넣어 두면 순서를 스스로 지킨다.
+
+```markdown
+## 이관 작업 규칙
+- 이관은 ~/Projects/mac-server-bootstrap/docs/MIGRATION_CHECKLIST.md 의 §3 순서를 따른다.
+- 서비스(launchd)는 데이터 배치·무결성 검사가 끝난 뒤에만 기동한다.
+- DB 파일은 rsync 로 직접 복사하지 않고 §3-3 의 .backup 절차를 쓴다.
+- 각 단계마다 결과(행 수, DBSIZE, integrity_check)를 보고에 남긴다.
+```
+
+비공개 레포 이름·경로·토큰은 **공개 저장소에 적지 않는다.** 위 워크플로우 문서는 로컬 `AGENTS.md` 에만 둔다.
+
+### 3-7. LLM Wiki와 Local DB 분리
+
+| 대상 | 두는 곳 | 백업 |
+|------|---------|------|
+| Local DB(SQLite·벡터 인덱스) | **내장 NVMe SSD.** 동기화 앱·NAS·네트워크 볼륨 금지 | 단방향 스냅샷(restic / `rsync --link-dest`) |
+| LLM Wiki(마크다운 노트) | Git 저장소 | `git push` + 주기적 스냅샷 |
+| 모델 캐시 | 내장 SSD(가능하면 외장 NVMe) | 다시 받을 수 있으면 백업 제외 |
+| 산출물(리포트·이미지) | 로컬 + 단방향 업로드(rclone) | 주기 복사 |
+
+- **SQLite 를 동기화 폴더나 NAS 에 두면 잠금(locking)이 깨져 DB 가 손상된다.** 네트워크 파일시스템에서는 `-wal` 동작도 보장되지 않는다.
+- 위키는 사람이 읽고 diff 를 보는 문서이므로 **Git** 이 맞다. 동기화 앱은 충돌 사본만 만든다([CLOUD_SYNC.md](CLOUD_SYNC.md)).
+- 백업은 **단방향**만. 양방향 동기화는 삭제를 전파해 백업의 의미를 없앤다.
+
+```bash
+# 단방향 스냅샷 예(로컬 DB) — 외장/NAS 로 밀어 넣기만 한다
+rsync -avh --link-dest=/Volumes/backup/db/latest /path/to/db/ /Volumes/backup/db/2026-12-06/
+```
+
+---
+
+## 4. Tailscale 노드 전환
 
 같은 노드 이름을 두 기기가 동시에 쓰면 MagicDNS 이름이 충돌한다.
 
@@ -193,7 +370,10 @@ tailscale up --hostname <OLD_NAME> --ssh
 
 ---
 
-## 4. 48GB 환경 검증 (모델 상주·속도)
+## 5. 48GB 환경 검증 (모델 상주·속도)
+
+이관 직후에는 모델보다 **데이터 무결성**을 먼저 통과시킨다.
+`PRAGMA integrity_check` = `ok`, Redis `DBSIZE` 일치, 각 서비스 로그에 새 기기 기동 기록 → 그 다음 모델 검증.
 
 48GB의 목적은 **"16GB에서 못 올리던 모델을 실제로 상주시키고, 그 상태로 에이전트를 돌리는 것"**이다.
 숫자를 남겨 두면 나중에 "느려졌다"를 판단할 수 있다.
@@ -249,7 +429,7 @@ done
 
 ---
 
-## 5. 롤백 창
+## 6. 롤백 창
 
 옛 16GB 기기는 **최소 2주** 지우지 않는다.
 
@@ -260,7 +440,7 @@ done
 
 ---
 
-## 6. 흔한 실패 6가지
+## 7. 흔한 실패 7가지
 
 1. **계정 이름이 달라 launchd 가 전부 실패** — plist 안의 `/Users/<이름>` 을 치환했는지 확인. `launchctl print` 의 `last exit code` 가 78이면 경로 문제다.
 2. **FileVault 를 켜 둔 채 원격 재부팅** — 재부팅 후 SSH·Tailscale 이 안 뜬다. 콘솔 접근이 필요하다. 계획된 재부팅은 `sudo fdesetup authrestart`.
@@ -268,3 +448,4 @@ done
 4. **`launchctl bootstrap` 이 `Input/output error`** — SSH 세션에 GUI 로그인 세션이 없을 때 난다. 콘솔 로그인 후 다시 하거나, 임시로 `nohup` 으로 띄운다.
 5. **Tailscale 노드 이름 충돌** — 두 기기가 같은 이름이면 MagicDNS 가 오락가락한다. 옛 노드 이름을 먼저 바꾼다.
 6. **`brew bundle` 이 cask 에서 멈춤** — GUI 앱은 최초 실행 시 보안 승인이 필요하다. `brew bundle install` 을 다시 돌리면 이어서 진행된다.
+7. **데이터보다 서비스가 먼저 떠서 빈 DB가 생겼다** — launchd 가 먼저 올라오면 SQLite 는 파일과 스키마를 새로 만들고, Redis 는 빈 DB로 시작한다. 그 뒤 원본을 덮어쓰면 `-wal` 불일치·"no such table" 오류가 난다. 조치: 서비스 전체 정지 → 잘못 생성된 새 DB 삭제 → §3-3 절차로 원본 이관 → 검사 → 기동.

@@ -5,6 +5,9 @@
 #        → 실패하면 다음 후보로 재시도, 연속 실패한 제공자는 cooldown 동안 제외
 #
 # 주의
+#   · 이 라우터는 L4(잔일·배치) 계층 전용이다. OpenCode / Hermes / 배치 워커에만 붙인다.
+#     Claude Code 나 Codex CLI 의 모델로 물리지 않는다 — 무료 한도가 에이전트 루프에서
+#     분 단위로 소진되고, 제공자마다 도구 호출 형식이 달라 긴 코딩 세션이 중간에 깨진다.
 #   · 모델 id 와 무료 한도는 제공자 쪽에서 자주 바뀐다. 아래 값은 "예시"이며,
 #     쓰기 전에 각 제공자 콘솔에서 현재 모델명·한도를 확인한다.
 #   · 무료 tier 는 대개 분당(RPM)/일당(RPD) 요청 수가 있고, 입력이 학습·로깅에
@@ -78,6 +81,24 @@ model_list:
       provider: groq
       tier: free
 
+  # ---- 최종 폴백(선택): 무료 tier 전멸 시 로컬 oMLX 로 ----
+  # 무료 API 는 한도 소진(429)이 일상이다. 그것으로 배치가 멈추지 않게
+  # 마지막 후보를 로컬 추론으로 두는 구성. 로컬이 꿇 있으면 그냥 실패한다(정상).
+  #
+  # 주의: api_base 의 포트는 'omlx serve --port' 로 띄운 실제 값과 맞춘다.
+  #       oMLX 기본은 8000 이고, 8080 으로 운용 중이면 아래처럼 8080 을 쓴다.
+  #       <LOCAL_MODEL_ID> 는 curl -s http://127.0.0.1:8080/v1/models 로 확인한 id.
+  #
+  # - model_name: llm-free-final
+  #   litellm_params:
+  #     model: openai/<LOCAL_MODEL_ID>
+  #     api_base: http://127.0.0.1:8080/v1
+  #     api_key: sk-local-placeholder
+  #     timeout: 600
+  #   model_info:
+  #     provider: omlx
+  #     tier: local
+
 router_settings:
   # simple-shuffle: 요청마다 무작위 가중 선택(무료 tier 분산에 가장 단순·견고)
   # least-busy   : 동시 요청이 많을 때 고른 분산
@@ -93,6 +114,9 @@ router_settings:
   # 특정 별칭이 전부 죽었을 때 다른 별칭으로 넘기기
   fallbacks:
     - llm-free-tools: ["llm-free"]
+    # 무료 tier 가 전부 429/쿨다운일 때 로컬 oMLX 로 마지막 폴백을 두려면
+    # 위 model_list 의 llm-free-final 주석을 먼저 해제하고 아래 줄도 함께 살린다.
+    # - llm-free: ["llm-free-final"]
 
 litellm_settings:
   drop_params: true     # 제공자가 모르는 파라미터는 조용히 버린다(무료 tier 호환성)

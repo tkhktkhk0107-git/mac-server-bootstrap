@@ -95,27 +95,53 @@ bash scripts/03_ai_coding_clis.sh --plugins --project ~/Projects/my-app   # 플�
 
 ---
 
-## 두 개의 뇌: 로컬 모델 + 무료 API 라우터
+## 4계층 역할 분리 — 무엇을 어디에 연결하나
+
+같은 "LLM"이라도 계층마다 요구가 다르다. 무료 라우터를 **모든 곳에** 물리면 코딩 세션이 중간에 깨진다.
 
 ```
-                    ┌──────────────────────────────┐
-                    │  앱 (OpenCode / Hermes / 잡)  │
-                    └───────────┬──────────────────┘
-             판단·코드·긴 문맥 │           잔일·대량·야간
-                    ┌───────────▼──────────┐   ┌───────────────┐
-                    │  oMLX  :8000 (로컬)   │   │ llm-free :4000│
-                    │  27B / 35B-A3B 4bit  │   │ 무료 tier 순회 │
-                    └──────────────────────┘   └───────┬───────┘
-                                                       │ Gemini · Groq ·
-                                                       │ Cerebras · OpenRouter ·
-                                                       │ Mistral
+ L1  판단·설계      사람 + 메인 어시스턴트            클라우드 모델
+       │
+ L2  로컬 추론      oMLX  27B / 35B-A3B 4bit          http://127.0.0.1:8000/v1
+       │
+ L3  코딩 CLI       Claude Code · Codex CLI          각자 구독/API 직접 연결
+       │
+ L4  잔일·배치      OpenCode · Hermes · 배치 워커     llm-free  (:4000)
+                    └ Gemini · Groq · Cerebras · OpenRouter · Mistral (무료 tier 순회)
+                       └ (선택) 최종 폴백: 로컬 oMLX
 ```
 
-- 로컬: 데이터가 밖으로 나가지 않고, 한도가 없다. 대신 메모리·전기·속도가 비용이다.
-- 무료 라우터: 느리고 한도가 있지만 공짜다. **잔일과 폴백**에 쓴다.
-- 자세히: [docs/FREE_LLM_ROUTER.md](docs/FREE_LLM_ROUTER.md)
+| 계층 | 담당 | 연결 | 이유 |
+|------|------|------|------|
+| **L1 판단·설계** | 사람 + 메인 어시스턴트 | 클라우드 | 맥락·기억·판단이 필요한 곳. 여기서만 비용을 쓴다 |
+| **L2 로컬 추론** | oMLX (27B/35B-A3B) | `127.0.0.1:8000/v1` | 데이터가 밖으로 나가지 않고 한도가 없다 |
+| **L3 코딩 CLI** | Claude Code, Codex CLI | 각자 구독/API **직접** | 도구 호출·긴 세션 안정성이 필수 |
+| **L4 잔일·배치** | OpenCode, Hermes, 야간 배치 | `llm-free` (`:4000`) | 싸고, 실패해도 손실이 작다 |
+
+> **`llm-free` 는 L4 전용이다.** Claude Code·Codex CLI 의 모델로 물리지 않는다.
+> ① 에이전트 루프는 무료 한도를 분 단위로 소진하고,
+> ② 제공자마다 도구 호출 형식이 조금씩 달라 세션이 중간에 깨지고,
+> ③ 429 폴백으로 모델이 바뀌면 같은 작업의 일관성이 사라진다.
+> 코딩은 L3 에 그대로 두고, **그 산출물을 요약·분류·번역하는 잔일만** L4 로 보낸다.
 
 무료 tier 의 대가는 대개 데이터다. 비밀·개인정보·고객 데이터를 넣지 않는다.
+자세히: [docs/FREE_LLM_ROUTER.md](docs/FREE_LLM_ROUTER.md)
+
+### 무료 tier 가 전부 죽으면? — 로컬로 최종 폴백
+
+429 가 몰려 배치가 멈추는 것을 막으려면, 마지막 후보를 로컬 oMLX 로 둔다.
+`templates/litellm_free_router.yaml` 의 `llm-free-final` 주석을 해제하고 `fallbacks` 에 한 줄을 더한다.
+
+```yaml
+  - model_name: llm-free-final
+    litellm_params:
+      model: openai/<LOCAL_MODEL_ID>
+      api_base: http://127.0.0.1:8080/v1     # 실제 omlx serve --port 값 (기본은 8000)
+      api_key: sk-local-placeholder
+      timeout: 600
+```
+
+기본값을 외우지 말고 확인한다: `curl -s http://127.0.0.1:8000/v1/models`(또는 8080) 가 응답하는 포트가 맞는 포트다.
 
 ---
 

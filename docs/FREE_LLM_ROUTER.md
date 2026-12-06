@@ -97,6 +97,19 @@ curl -s http://127.0.0.1:4000/v1/chat/completions \
 
 ## 어디에 붙이나
 
+### 계층을 지켜서 붙인다
+
+| 계층 | 무엇 | `llm-free` 연결 |
+|------|------|------------------|
+| L1 | 판단·설계(사람 + 메인 어시스턴트) | ❌ 클라우드 유지 |
+| L2 | 로컬 추론(oMLX 27B/35B) | — 별개 계층 |
+| L3 | **Claude Code / Codex CLI** | ❌ **붙이지 않는다** |
+| L4 | **OpenCode / Hermes / 배치 워커** | ✅ 여기가 목적지 |
+
+L3 에 붙이지 않는 이유: 무료 한도가 에이전트 루프에서 분 단위로 소진되고, 제공자마다
+도구 호출(function calling) 형식이 조금씩 달라 긴 코딩 세션이 중간에 깨진다.
+코딩 CLI 는 구독/API 로 직접 쓰고, **그 결과물을 요약·분류·번역하는 잔일만** 이 라우터로 보낸다.
+
 ### OpenCode
 
 `~/.config/opencode/opencode.json` 에 커스텀 프로바이더로 등록한다
@@ -130,9 +143,46 @@ print(r.choices[0].message.content)
 
 | 역할 | 담당 | 이유 |
 |------|------|------|
-| 판단·긴 문맥·코드 | 로컬 27B/35B (oMLX) | 데이터가 밖으로 안 나감, 일관적 |
+| 판단·긴 문맥·코드 작성 | 로컬 27B/35B (oMLX) 또는 코딩 CLI 직접 | 데이터가 밖으로 안 나감, 일관적 |
 | 잔일·대량 분류·야간 배치 | `llm-free` | 전기·시간 절약, 실패해도 손실 적음 |
-| 로컬 서버 다운 시 폴백 | `llm-free` | "완전 정지"를 막는 안전망 |
+| 로컬 서버 다운 시 임시 대체 | `llm-free` | "완전 정지"를 막는 안전망 |
+| 무료 tier 전멸(429) 시 최종 폴백 | 로컬 oMLX | 배치가 멈추지 않게 (아래) |
+
+### 무료 tier 전멸 시 로컬로 최종 폴백
+
+무료 API 는 한도 소진이 일상이다. 그것으로 야간 배치가 통째로 죽지 않게,
+Router 의 **마지막 후보**를 로컬 oMLX 로 둘 수 있다.
+
+`config.yaml` 의 `model_list` 에 아래를 추가하고(주석 해제),
+
+```yaml
+  - model_name: llm-free-final
+    litellm_params:
+      model: openai/<LOCAL_MODEL_ID>
+      api_base: http://127.0.0.1:8080/v1      # 실제 omlx serve --port 값
+      api_key: sk-local-placeholder
+      timeout: 600
+    model_info:
+      provider: omlx
+      tier: local
+```
+
+`router_settings.fallbacks` 에 한 줄을 더한다.
+
+```yaml
+  fallbacks:
+    - llm-free-tools: ["llm-free"]
+    - llm-free: ["llm-free-final"]
+```
+
+- **포트 주의**: oMLX 기본 포트는 `8000` 이고, `--port 8080` 으로 띄웠다면 8080 이다.
+  8080 을 쓰는 구성이면 위 예시 그대로, 기본값이면 `8000` 으로 바꾼다.
+  확인: `curl -s http://127.0.0.1:8000/v1/models` (또는 8080)
+- `<LOCAL_MODEL_ID>` 는 `/v1/models` 가 돌려주는 **실제 id** 를 쓴다.
+- `timeout` 을 크게 두는 이유: dense 모델은 prefill 이 길다.
+- 로컬이 꺼져 있으면 폴백도 실패한다 — 그게 정상이다(무료가 살아 있으면 도달하지 않는다).
+- 반대 방향(로컬 다운 → 무료)은 `templates/opencode.local.json.example` 의 `small_model` 이나
+  앱 쪽 폴백 설정으로 처리한다.
 
 ---
 
